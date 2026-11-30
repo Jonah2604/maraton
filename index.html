@@ -120,7 +120,7 @@
   #pFilas td:nth-child(5){font-size:12px;line-height:1.35}
   .num{text-align:right;white-space:nowrap}
   nav{
-    position:fixed;bottom:0;left:0;right:0;z-index:30;display:flex;
+    position:fixed;inset:auto 0 0 0;z-index:30;display:flex;
     background:rgba(18,14,14,.97);border-top:1px solid var(--linea);
     padding-bottom:env(safe-area-inset-bottom);backdrop-filter:blur(10px);
     max-width:680px;margin:0 auto;
@@ -129,6 +129,7 @@
     flex:1;background:none;border:0;color:var(--tenue);font-family:inherit;font-size:10.5px;
     font-weight:800;letter-spacing:.8px;text-transform:uppercase;
     padding:9px 4px 11px;display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;
+    touch-action:manipulation;-webkit-tap-highlight-color:transparent;
   }
   nav button i{font-style:normal;font-size:19px;line-height:1}
   nav button.on{color:var(--acento2);box-shadow:inset 0 2px 0 var(--acento)}
@@ -503,7 +504,7 @@
 <script>
 
   // Sube junto con la VERSION del sw.js: sirve para saber que copia corre el telefono.
-  var APP_V = 'v73';
+  var APP_V = 'v75';
 
   /* ============================================================ plan sin coach
      Otra persona puede abrir esta app sin tener a nadie en su casa. En ese caso el plan lo mueve
@@ -1383,8 +1384,32 @@
     setTimeout(function () { cerrarRegistro(); vista = 'Reg'; pintarTodo(); pedirFeedback(); }, 1400);
   };
 
+  // La barra responde al dedo, no al click: cuando la app se refresca sola el click se
+  // pierde y habia que picar dos o tres veces. pointerdown cambia la pestana de una.
+  function irA(v) {
+    if (!v || v === vista) return;
+    vista = v;
+    Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (o) {
+      o.classList.toggle('on', o.dataset.v === vista);
+    });
+    ['Hoy', 'Plan', 'Reg', 'Agente'].forEach(function (x) {
+      $('#v' + x).classList.toggle('oculto', x !== vista);
+    });
+    guardarUI();
+    pintarTodo();
+  }
   Array.prototype.forEach.call(document.querySelectorAll('nav button'), function (b) {
-    b.onclick = function () { vista = b.dataset.v; guardarUI(); pintarTodo(); };
+    var yaToco = false;
+    b.addEventListener('pointerdown', function (ev) {
+      yaToco = true;
+      try { ev.preventDefault(); } catch (e) {}
+      irA(b.dataset.v);
+      setTimeout(function () { yaToco = false; }, 700);
+    });
+    b.addEventListener('click', function (ev) {
+      if (yaToco) { try { ev.preventDefault(); } catch (e) {} return; }
+      irA(b.dataset.v);
+    });
   });
 
   $('#bExportar').onclick = function () {
@@ -1982,13 +2007,15 @@
       // Si el telefono se queda con una version vieja en cache, el atleta pide analisis y le
       // vuelve el de siempre, sin preguntas. Se compara contra sw.js y se refresca una sola vez.
       (function () {
-        try {
-          if (sessionStorage.getItem('yaRefresque') === APP_V) return;
-        } catch (e) {}
+        var ya = null;
+        try { ya = sessionStorage.getItem('yaRefresque'); } catch (e) {}
         fetch('sw.js?x=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.text(); })
           .then(function (t) {
             var m = /maraton-(v\d+)/.exec(t);
             if (!m || m[1] === APP_V) return;
+            // Si ya se refresco a esta version en esta sesion, se para: antes se recargaba
+            // sin fin porque comparaba contra APP_V y no contra la version encontrada.
+            if (ya === m[1]) return;
             try { sessionStorage.setItem('yaRefresque', m[1]); } catch (e) {}
             if (window.caches) caches.keys().then(function (ks) { return Promise.all(ks.map(function (k) { return caches.delete(k); })); })
               .then(function () { location.reload(); }, function () { location.reload(); });
