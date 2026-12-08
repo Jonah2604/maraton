@@ -43,6 +43,15 @@ def techo_atleta(aid):
 DURAS = {"calidad", "larga", "carrera"}
 PALABRA_RIESGO = ("irradia", "hacia la pierna", "hormigueo", "adormec", "punzada",
                   "no puedo apoyar", "hinchado", "clavada")
+# El enfriamiento es el trote de cierre del dia de calidad: se guarda y se ve en el registro y
+# en la tabla, pero no es volumen de carrera ni una sesion propia (calidad + fuerza +
+# enfriamiento del mismo dia son un solo dia de calidad). La fuerza tampoco suma km.
+SIN_VOLUMEN = ("fuerza", "enfriamiento")
+
+
+def con_volumen(xs):
+    """Las sesiones que cuentan como carrera: fuera la fuerza y el trote de cierre."""
+    return [x for x in (xs or []) if isinstance(x, dict) and x.get("tipo") not in SIN_VOLUMEN]
 
 
 def semana_de(f, ini=None, tope=21):
@@ -86,7 +95,8 @@ def preguntas(salida):
     hecho = salida.get("hecho") or []
     if not hecho:
         return []
-    ult = hecho[-1]
+    # El trote de cierre no es LA sesion: se pregunta por la ultima que suma volumen.
+    ult = (con_volumen(hecho) or hecho)[-1]
     cuando = str(ult.get("tipo") or "sesión").strip()
     km = ult.get("km")
     try:
@@ -136,8 +146,8 @@ def analiza(aid, plan, registro, hoy, forzar_semana=None):
 
     esta = [r for r in filas if r["_sem"] == n]
     prev = [r for r in filas if r["_sem"] == n - 1]
-    km = round(sum(float(r.get("km") or 0) for r in esta), 1)
-    km_prev = round(sum(float(r.get("km") or 0) for r in prev), 1)
+    km = round(sum(float(r.get("km") or 0) for r in con_volumen(esta)), 1)
+    km_prev = round(sum(float(r.get("km") or 0) for r in con_volumen(prev)), 1)
     plan_km = float(sem.get("km") or 0) or None
     pct = round(km / plan_km * 100) if plan_km else None
     # Una sesion cuenta para su tipo solo si el ritmo es creible: 4 km en 44 min a FC 90
@@ -323,11 +333,11 @@ def _reloj(s):
 
 def desempeno(r, fcmax=None):
     """Frases sobre como salio cada sesion y que conviene hacer, en lenguaje de coach."""
-    ses = [s for s in (r.get("hecho") or []) if s.get("tipo") != "fuerza"]
+    ses = con_volumen(r.get("hecho"))
     if not ses:
         return []
     out = []
-    km_sem = round(sum(float(s.get("km") or 0) for s in r.get("hecho") or []), 1)
+    km_sem = round(sum(float(s.get("km") or 0) for s in con_volumen(r.get("hecho"))), 1)
     # 1) cada corrida, en una linea: ritmo, pulso y si aguanto
     for s in ses:
         linea = "- **%s %s** (%s): %s" % (s.get("fecha", "")[5:], s.get("tipo", ""), _reloj(s),
@@ -617,7 +627,7 @@ def lectura(r, fcmax=None):
     el techo de Z2 del atleta y, si existe, la FC por mitades). Si falta el dato, la frase no se
     escribe: nunca se supone estabilidad ni cansancio.
     """
-    ses = [x for x in (r.get("hecho") or []) if x.get("tipo") != "fuerza"]
+    ses = con_volumen(r.get("hecho"))
     if not ses:
         return lectura_notas(r)
 
