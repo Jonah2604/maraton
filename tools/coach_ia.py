@@ -31,9 +31,9 @@ CACHE = os.path.join(os.environ.get("LOCALAPPDATA", ""), "hermes", "cache", "mar
 
 # El modelo que contesta; se puede cambiar sin tocar código.
 try:
-    from analizar import INICIO, parse_fecha, semana_de
+    from analizar import INICIO, parse_fecha, semana_de, con_volumen
 except Exception:      # corrido desde tools/
-    from .analizar import INICIO, parse_fecha, semana_de
+    from .analizar import INICIO, parse_fecha, semana_de, con_volumen
 
 MODELO = os.environ.get("MARATON_COACH_MODELO") or "deepseek-chat"
 URL = os.environ.get("MARATON_COACH_URL") or "https://api.deepseek.com/v1/chat/completions"
@@ -140,7 +140,9 @@ def _recorte(datos, hoy=None):
     ses = []
     if not isinstance(datos, dict):
         datos = {}
-    for s in (datos.get("hecho") or datos.get("registro") or datos.get("sesiones") or [])[-6:]:
+    # El enfriamiento no es una sesion mas: si viaja, el modelo cuenta tres donde hubo un dia.
+    for s in con_volumen(datos.get("hecho") or datos.get("registro")
+                         or datos.get("sesiones") or [])[-6:]:
         if not isinstance(s, dict):
             continue
         fc = s.get("fc") if isinstance(s.get("fc"), dict) else {}
@@ -317,7 +319,8 @@ def _semana(datos, hoy=None):
     filas = [r for r in (datos.get("registro") or []) if isinstance(r, dict)
              and parse_fecha(r.get("fecha")) and semana_de(parse_fecha(r["fecha"]), ini, tope) == n]
     hecho = []
-    for r in filas:
+    # Mismo criterio que analizar.py: el trote de cierre no es sesion ni suma km del plan.
+    for r in con_volumen(filas):
         fc = r.get("fc") if isinstance(r.get("fc"), dict) else {}
         hecho.append({"fecha": r.get("fecha"), "tipo": r.get("tipo"), "km": r.get("km"),
                       "min": r.get("min") or r.get("minutos"),

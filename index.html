@@ -374,6 +374,7 @@
       <option value="fuerza">Fuerza</option>
       <option value="carrera">Carrera</option>
       <option value="otro">Otro</option>
+      <option value="enfriamiento">Enfriamiento</option>
     </select>
     <div class="dos">
       <div><label>Fecha</label><input type="date" id="fFecha"></div>
@@ -504,7 +505,7 @@
 <script>
 
   // Sube junto con la VERSION del sw.js: sirve para saber que copia corre el telefono.
-  var APP_V = 'v75';
+  var APP_V = 'v76';
 
   /* ============================================================ plan sin coach
      Otra persona puede abrir esta app sin tener a nadie en su casa. En ese caso el plan lo mueve
@@ -531,7 +532,8 @@
   // nombre legible de cada tipo de sesion (las fichas y el alta usan el mismo)
   function nombreTipo(t) {
     return { larga: 'Larga', calidad: 'Calidad', facil: 'Fácil', regenerativo: 'Regenerativo',
-             fuerza: 'Fuerza', descanso: 'Descanso', carrera: 'Carrera', bici: 'Bici' }[t] || t;
+             fuerza: 'Fuerza', descanso: 'Descanso', carrera: 'Carrera', bici: 'Bici',
+             enfriamiento: 'Enfriamiento' }[t] || t;
   }
 
   function esc(t) { return String(t == null ? '' : t).replace(/[&<>"]/g, function (c) {
@@ -863,7 +865,10 @@
       ? 'Vas ' + Math.abs(b.deltaSeg) + ' s/km más rápido que la semana pasada (' + ritmoTxt(b.ritmoPrev) + ' → ' + ritmoTxt(b.ritmo) + ').'
       : 'Vas ' + b.deltaSeg + ' s/km más lento que la semana pasada (' + ritmoTxt(b.ritmoPrev) + ' → ' + ritmoTxt(b.ritmo) + ').');
     else if (b.ritmo) lineas.push('Ritmo medio de la semana: ' + ritmoTxt(b.ritmo) + '/km.');
-    if (b.previa && b.previa.length) lineas.push('Semana pasada: ' + b.kmPrevios.toFixed(1) + ' km en ' + b.previa.length + ' sesiones.');
+    // El conteo sale de balance: un dia de calidad (calidad + fuerza + enfriamiento) es una
+    // sesion, no tres. Si la version vieja no trae el dato, se cae al conteo de siempre.
+    var sesPrev = (b.sesionesPrev == null) ? (b.previa ? b.previa.length : 0) : b.sesionesPrev;
+    if (sesPrev) lineas.push('Semana pasada: ' + b.kmPrevios.toFixed(1) + ' km en ' + sesPrev + ' sesiones.');
     else lineas.push('Sin sesiones la semana pasada: esta es la primera referencia.');
     $('#fTxt').textContent = lineas.join(' ');
     var av = b.avisos.slice();
@@ -1695,7 +1700,8 @@
 
   // El archivo no dice si fue calidad, larga o facil: lo elige quien importa antes de guardar.
   var TIPOS_ARCHIVO = [['facil','Fácil'], ['calidad','Calidad'], ['larga','Larga'],
-                       ['fuerza','Fuerza'], ['carrera','Carrera'], ['otro','Otro']];
+                       ['fuerza','Fuerza'], ['carrera','Carrera'], ['otro','Otro'],
+                       ['enfriamiento','Enfriamiento']];
   function elegirTipo(tipo) {
     tipoImp = tipo || 'facil';
     Array.prototype.forEach.call(document.querySelectorAll('[data-imp]'), function (b) {
