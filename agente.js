@@ -748,9 +748,10 @@ function rellenar(plan, inicio) {
     a.semanas.forEach(function (s) { if (s.n === n) sem = s; });
     if (!sem) return { ok: false, error: 'esa semana no esta en el plan' };
     var reg = (e.registro[id] || []).filter(function (s) { return semanaDe(s.fecha, id) === n; });
-    var km = 0, tipos = {}, fc = [], dolores = [];
+    var km = 0, tipos = {}, fc = [], dolores = [], dias = {};
     reg.forEach(function (s) {
-      km += parseFloat(s.km) || 0;
+      // El enfriamiento se guarda, pero no es volumen de carrera ni una sesion mas del dia.
+      if (s.tipo !== 'enfriamiento') { km += parseFloat(s.km) || 0; dias[s.fecha] = 1; }
       tipos[s.tipo] = (tipos[s.tipo] || 0) + 1;
       if (s.fc_media) fc.push(parseFloat(s.fc_media));
       if (s.molestia) dolores.push(s.molestia);
@@ -763,7 +764,7 @@ function rellenar(plan, inicio) {
     if (sem.carrera) {
       razones.push('Es la semana de la carrera: no se mueve.');
       cambios.push('dejar');
-    } else if (reg.length === 0) {
+    } else if (!Object.keys(dias).length) {
       razones.push('No hay sesiones anotadas de esa semana.');
       cambios.push('esperar');
     } else if (dolores.length) {
@@ -798,7 +799,7 @@ function rellenar(plan, inicio) {
     }
     return {
       ok: true, semana: n, plan_km: sem.km, hecho_km: Math.round(km * 10) / 10, pct: pct,
-      sesiones: reg.length, tipos: tipos, cambios: cambios, razones: razones,
+      sesiones: Object.keys(dias).length, tipos: tipos, cambios: cambios, razones: razones,
       siguiente: sig ? { semana: sig.n, km: sig.km, descarga: !!sig.descarga, carrera: !!sig.carrera } : null
     };
   }
@@ -1385,6 +1386,17 @@ function rellenar(plan, inicio) {
       var esta = reg.filter(function (r) { return semanaDe(r.fecha, id) === n; }).map(norm);
       var prev = reg.filter(function (r) { return semanaDe(r.fecha, id) === n - 1; }).map(norm);
       function suma(xs, k) { return xs.reduce(function (s, x) { return s + (Number(x[k]) || 0); }, 0); }
+      // El enfriamiento es el trote de cierre del dia de calidad: se guarda y se ve en su sesion,
+      // pero no es volumen de carrera ni una sesion mas del dia (calidad + fuerza + enfriamiento
+      // son un solo dia de calidad). Los tipos de antes no se tocan.
+      function sinFrio(xs) { return xs.filter(function (r) { return r.tipo !== 'enfriamiento'; }); }
+      function diasCon(xs) {
+        var vistos = {}, c = 0;
+        xs.forEach(function (r) { if (!vistos[r.fecha]) { vistos[r.fecha] = 1; c++; } });
+        return c;
+      }
+      var car = sinFrio(esta), carPrev = sinFrio(prev);
+      var sesiones = diasCon(car), sesionesPrev = diasCon(carPrev);
       function ritmoMed(xs) {
         var k = suma(xs, 'km'), m = suma(xs, 'min');
         return k > 0 && m > 0 ? m / k : null;
@@ -1404,7 +1416,7 @@ function rellenar(plan, inicio) {
       esta.forEach(function (r) { if (dudosas.indexOf(r) < 0) hechas[r.tipo] = r; });
       var pendientes = ['calidad', 'facil', 'larga'].filter(function (t) { return !hechas[t]; });
       var techo = a.zonas && a.zonas.Z2 ? a.zonas.Z2[1] : null;
-      var kmHechos = suma(esta, 'km'), pct = f && f.km ? Math.round(kmHechos / f.km * 100) : null;
+      var kmHechos = suma(car, 'km'), pct = f && f.km ? Math.round(kmHechos / f.km * 100) : null;
       // El aviso cambia con el dia: el lunes decir "faltan" hace creer que la semana
       // ya se cerro incompleta, cuando apenas empieza.
       var dia = new Date(fecha + 'T12:00:00').getDay();   // 0 dom, 1 lun ... 6 sab
@@ -1417,7 +1429,7 @@ function rellenar(plan, inicio) {
       var avisos = [];
       if (f) {
         if (kmHechos > f.km * 1.15) avisos.push('la semana va por ' + kmHechos.toFixed(1) + ' km contra ' + f.km + ' del plan: si te sientes cargado, baja la siguiente');
-        else if (pct != null && esta.length >= 2 && pct < 50 && pendientes.length === 0) avisos.push('quedaste corto: ' + kmHechos.toFixed(1) + ' de ' + f.km + ' km, la siguiente no se sube');
+        else if (pct != null && sesiones >= 2 && pct < 50 && pendientes.length === 0) avisos.push('quedaste corto: ' + kmHechos.toFixed(1) + ' de ' + f.km + ' km, la siguiente no se sube');
         if (pendientesTexto) avisos.push(pendientesTexto + ' (si el día ya pasó, se camina o se mueve, no se pega al siguiente)');
       }
       dudosas.forEach(function (r) {
@@ -1427,10 +1439,11 @@ function rellenar(plan, inicio) {
       });
       var altas = esta.filter(function (r) { return techo && r.fc_max && r.fc_max > techo; });
       if (altas.length) avisos.push(altas.length + ' sesion(es) pasaron el techo de Z2 (' + techo + '): esas son las que piden mas recuperacion');
-      var rEsta = ritmoMed(esta), rPrev = ritmoMed(prev);
+      var rEsta = ritmoMed(car), rPrev = ritmoMed(carPrev);
       var delta = rEsta && rPrev ? Math.round((rEsta - rPrev) * 60) : null;   // seg/km, negativo = mas rapido
-      if (delta != null && delta <= -15 && esta.length >= 2) avisos.push('vas ' + Math.abs(delta) + ' s/km mas rapido que la semana pasada con ' + esta.length + ' sesiones: bien, pero sin subir km a la vez');
-      return { ok: true, semana: n, fila: f, esta: esta, previa: prev, kmHechos: kmHechos, kmPrevios: suma(prev, 'km'),
+      if (delta != null && delta <= -15 && sesiones >= 2) avisos.push('vas ' + Math.abs(delta) + ' s/km mas rapido que la semana pasada con ' + sesiones + ' sesiones: bien, pero sin subir km a la vez');
+      return { ok: true, semana: n, fila: f, esta: esta, previa: prev, kmHechos: kmHechos, kmPrevios: suma(carPrev, 'km'),
+        sesiones: sesiones, sesionesPrev: sesionesPrev,
         horasHechas: Math.round(suma(esta, 'min') / 6) / 10, horasPrevias: Math.round(suma(prev, 'min') / 6) / 10,
         pct: pct, ritmo: rEsta, ritmoPrev: rPrev, deltaSeg: delta, pendientes: pendientes, pendientesTexto: pendientesTexto, avisos: avisos,
         total: a.semanas.length,
@@ -1445,8 +1458,8 @@ function rellenar(plan, inicio) {
       var fecha = s.fecha || hoyISO();
       if (!esFecha(fecha)) return { ok: false, error: 'fecha invalida (usa AAAA-MM-DD)' };
       var tipo = String(s.tipo || '').toLowerCase();
-      if (['calidad', 'facil', 'larga', 'fuerza', 'carrera', 'otro'].indexOf(tipo) < 0) {
-        return { ok: false, error: 'tipo invalido: usa calidad, facil, larga, fuerza, carrera u otro' };
+      if (['calidad', 'facil', 'larga', 'fuerza', 'carrera', 'otro', 'enfriamiento'].indexOf(tipo) < 0) {
+        return { ok: false, error: 'tipo invalido: usa calidad, facil, larga, fuerza, carrera, otro o enfriamiento' };
       }
       var km = s.km === undefined || s.km === null || s.km === '' ? null : Number(s.km);
       var min = s.min === undefined || s.min === null || s.min === '' ? null : Number(s.min);
@@ -1471,7 +1484,9 @@ function rellenar(plan, inicio) {
       // Una corrida y la fuerza del mismo dia conviven: solo se estorban los del mismo tipo
       // (salvo dos 'otro', que si son cosas distintas). Una segunda corrida el dia que ya
       // tiene fuerza se permite porque la fuerza no cubre el estimulo del plan.
-      if (tipo !== 'fuerza' && tipo !== 'otro') {
+      // El enfriamiento tambien convive: es el trote de cierre de la misma sesion del dia,
+      // y el duplicado por fecha+tipo de arriba ya impide que se guarde dos veces.
+      if (tipo !== 'fuerza' && tipo !== 'otro' && tipo !== 'enfriamiento') {
         var yaCorrio = e.registro[id].some(function (r) {
           return r.fecha === fecha && ['calidad', 'facil', 'larga', 'carrera', 'otro'].indexOf(r.tipo) >= 0;
         });
