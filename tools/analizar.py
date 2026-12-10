@@ -121,6 +121,58 @@ def preguntas(salida):
     return pre
 
 
+# Una causa de afuera que tumba la semana entera (tormenta, contingencia, sismo) no es
+# incumplimiento. Se busca por tema, sin acentos ni mayusculas.
+CAUSA_EXTERNA = ("tormenta", "huracan", "temporal", "emergencia", "inundacion", "sismo",
+                 "terremoto", "incendio", "contingencia", "apagon", "se suspendio", "suspendieron",
+                 "alerta roja", "paro", "huelga", "no hay agua")
+
+
+def nota_externa(notas, n, ini, margen=1):
+    """La nota que explica una semana sin sesiones, si cae dentro de esa semana.
+
+    Sin esto el calculo ve 0 km y baja el volumen de alguien que no pudo salir porque la
+    ciudad estaba parada. Devuelve la nota o None; nunca inventa la causa.
+    """
+    if not notas or not ini:
+        return None
+    desde = ini + timedelta(days=(n - 1) * 7 - margen)
+    hasta = ini + timedelta(days=n * 7 - 1)
+    for x in list(notas)[-12:]:
+        if not isinstance(x, dict):
+            continue
+        if not any(w in _sinacentos(x.get("texto")) for w in CAUSA_EXTERNA):
+            continue
+        try:
+            f = date.fromisoformat(str(x.get("fecha") or "")[:10])
+        except Exception:
+            f = None
+        if f is not None and not (desde <= f <= hasta):
+            continue
+        return x
+    return None
+
+
+def notas_semana(notas, ini, n, margen=1):
+    """Las notas que caen en la semana n (margen de un dia por los avisos del domingo)."""
+    if not notas or not ini:
+        return list(notas or [])
+    desde = ini + timedelta(days=(n - 1) * 7 - margen)
+    hasta = ini + timedelta(days=n * 7 - 1 + margen)
+    out = []
+    for x in list(notas):
+        if not isinstance(x, dict):
+            continue
+        try:
+            f = date.fromisoformat(str(x.get("fecha") or "")[:10])
+        except Exception:
+            out.append(x)          # sin fecha no se descarta: puede ser la mas importante
+            continue
+        if desde <= f <= hasta:
+            out.append(x)
+    return out
+
+
 def analiza(aid, plan, registro, hoy, forzar_semana=None):
     semanas = {s["n"]: s for s in plan.get("semanas", [])}
     # FC maxima: la del perfil del atleta. Sin ella las frases de pulso se callan en vez de suponer.
@@ -187,10 +239,17 @@ def analiza(aid, plan, registro, hoy, forzar_semana=None):
     fin_semana = ini + timedelta(days=n * 7 - 1)      # domingo de esa semana
     cerrada = hoy >= fin_semana      # el domingo por la noche ya se revisa la semana
     banderas, decision, cambios = [], "seguir", {}
+    # Semana sin una sola sesion con la causa ya escrita (tormenta, contingencia, sismo):
+    # no es incumplimiento y no se toca el plan. Manda la nota, no el 0 km.
+    externa = None if esta else nota_externa(plan.get("notas") or [], n, ini)
 
     if graves:
         decision = "congelar"
         banderas.append("molestia con palabras de riesgo: " + graves[0]["molestia"][:120])
+    elif externa:
+        decision = "justificada"
+        banderas.append("%s: la semana queda sin sesiones por causa de afuera, no por incumplimiento"
+                        % str(externa.get("fecha") or "")[:10])
     elif pct is None:
         decision = "seguir"
     elif pct > 115:
@@ -226,11 +285,18 @@ def analiza(aid, plan, registro, hoy, forzar_semana=None):
         banderas.append(f"esfuerzo {esf_max}/10 reportado")
 
     if not cerrada and decision != "congelar":
-        # la semana sigue abierta: se informa, no se toca el plan
-        if decision != "seguir":
+        # la semana sigue abierta: se informa, no se toca el plan. Una causa externa ya
+        # anotada no necesita el aviso de "iria X": el corredor ya sabe por que no salio.
+        if decision not in ("seguir", "justificada"):
             banderas.append(f"semana abierta (cierra el {fin_semana.isoformat()}): con esto iria '{decision}', "
                             "pero no se ajusta hasta el domingo")
-        decision = "abierta"
+            decision = "abierta"
+        elif decision == "justificada":
+            banderas.append(f"semana abierta (cierra el {fin_semana.isoformat()}): la causa ya esta "
+                            "anotada, asi que el plan no se toca")
+        # 'seguir' se queda en 'abierta': la semana no ha cerrado
+        else:
+            decision = "abierta"
 
     sig = semanas.get(n + 1)
     if sig and decision not in ("seguir", "abierta"):
@@ -258,6 +324,9 @@ def analiza(aid, plan, registro, hoy, forzar_semana=None):
             "calurosas": [{"fecha": r["fecha"], "temp": r["temp"]} for r in calurosas],
             "molestias": [r.get("molestia") for r in molestias],
             "banderas": banderas, "decision": decision, "cambios": cambios,
+            "semana_en_blanco": not esta,
+            "nota_externa": (externa or {}).get("texto"),
+            "notas_semana": notas_semana(plan.get("notas") or [], ini, n),
             "siguiente": sig.get("n") if sig else None,
             "notas": plan["notas"] if isinstance(plan.get("notas"), list) else []}
     salida["coach"] = "calculo"        # sin nota, la tarjeta habla el cálculo
@@ -414,6 +483,12 @@ def desempeno(r, fcmax=None):
 # pudo salir explica el numero mejor que el numero solo. Se busca por tema, sin acentos ni
 # mayusculas, y cada tema tiene su propia frase; si no hay nota del tema, no se escribe nada.
 TEMAS_NOTA = (
+    # Una causa de afuera que tumba la semana entera va antes que "no pude": si no, la nota
+    # del clima se lee como agenda y el coach regana por algo que no dependia del corredor.
+    ("emergencia", ("tormenta", "huracan", "huracán", "temporal", "emergencia", "inundacion",
+                    "inundación", "sismo", "terremoto", "incendio", "contingencia", "apagon",
+                    "apagón", "se suspendio", "se suspendió", "suspendieron", "alerta roja",
+                    "paro", "huelga")),
     ("molestia", ("molestia", "dolor", "duele", "ciatica", "rodilla", "tobillo", "planta", "aquiles",
                   "espalda", "tirón", "tiron", "calambre", "inflamad")),
     ("clima", ("lluvia", "llovio", "llovió", "calor", "viento", "frio", "frío", "humedad", "sol fuerte")),
@@ -428,6 +503,9 @@ TEMAS_NOTA = (
     ("alimentacion", ("ayuno", "no comi", "no comí", "desayun", "comida", "hidrat", "agua", "sal", "gel")),
 )
 CONSEJO_NOTA = {
+    "emergencia": ("La semana se perdio por algo de afuera, no por falta de disciplina: se retoma "
+                   "con un trote suave de 30 o 40 minutos el dia que se pueda y el plan sigue "
+                   "donde estaba. Los km perdidos no se recuperan al doble."),
     "molestia": ("Si la molestia sigue el día de la sesión, no se corre: se cambia por bici o elíptica "
                  "y se revisa. Dolor que irradia corta la sesión, no se aguanta."),
     "clima": ("El clima no se pelea: esa sesión se mueve de día o se acorta; se pierde el estímulo, "
@@ -473,8 +551,12 @@ def notas_vigentes(notas, hoy=None):
 
 
 def leer_notas(r):
-    """Devuelve (textos, temas) de las notas del corredor; la más reciente al final."""
-    notas = r.get("notas") or []
+    """Devuelve (textos, temas) de las notas del corredor; la más reciente al final.
+
+    Si el analisis sabe de que semana habla, mandan las notas de esa semana: la tormenta de
+    esta semana no puede explicar la lectura de la anterior.
+    """
+    notas = r.get("notas_semana") or r.get("notas") or []
     if not isinstance(notas, list):
         return [], []
     textos, temas = [], []
@@ -563,7 +645,7 @@ def lectura_notas(r):
     clave = temas[0]
     palabras = dict(TEMAS_NOTA).get(clave, ())
     nota = None
-    for n in reversed(r.get("notas") or []):
+    for n in reversed(r.get("notas_semana") or r.get("notas") or []):
         if isinstance(n, dict) and any(w.lower() in _sinacentos(n.get("texto")) for w in palabras):
             nota = n
             break
@@ -583,7 +665,17 @@ def lectura_notas(r):
         cifras.append("ritmo %d:%02d/km" % (m, sg))
     medida = (", ".join(cifras)) if cifras else ""
 
-    if clave == "fatiga":
+    if clave == "emergencia":
+        # La semana no tiene sesiones y la causa esta escrita: se reconoce, no se busca culpa.
+        if not r.get("semana_en_blanco"):
+            # La nota es de otra semana: se toma como agenda, no como causa de esta.
+            clave = "agenda"
+        f = str((nota or {}).get("fecha") or "")[:10]
+        out = ("Tu nota%s explica la semana sin sesiones: no fue falta de entrenamiento, fue la "
+               "ciudad parada. Los km perdidos no se pagan al doble; la forma regresa en dos o "
+               "tres salidas suaves."
+               % ((" del " + f) if f else ""))
+    elif clave == "fatiga":
         # El peso no esta en el reloj sino en la vida: pulso alto con la misma ruta = el cuerpo
         # cobrando la deuda de sueño. Se dice eso, no se repite lo que el corredor ya escribio.
         # Diagnostico, no receta: la accion va en «Lo que toca», si no la tarjeta lo dice dos veces.
@@ -735,6 +827,10 @@ def toca(r, fcmax=None):
 def consejo(r, fcmax=None):
     """Una sola cosa que hacer, la mas importante de la semana."""
     faltan = r.get("faltan") or []
+    if r.get("nota_externa") and not (r.get("hecho") or []):
+        # Semana en blanco por causa de afuera: no se reclama la larga ni se pagan km.
+        return ("- **Lo que toca:** retomar con un trote suave de 30 o 40 minutos el dia que se "
+                "pueda; el plan sigue donde estaba y los km perdidos no se recuperan al doble.")
     if "larga" in faltan:
         larga = (r.get("plan") or {}).get("larga")
         return ("- **Lo que toca:** la larga de %s km, a ritmo en el que puedas hablar. Si el pulso se "
