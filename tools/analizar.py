@@ -93,8 +93,11 @@ def carga_export(ruta):
 def preguntas(salida):
     """Lo que falta preguntar, en una línea, para contestar en Notas. Sin datos, no se pregunta."""
     hecho = salida.get("hecho") or []
+    # Una semana en blanco no tiene "ultima sesion" de la que preguntar; lo unico que mueve el
+    # plan es saber que paso. Y si ya lo conto, no se repite.
     if not hecho:
-        return []
+        return ([] if salida.get("nota_externa") else
+                ["¿Que paso esta semana: trabajo, viaje, molestia o animo? Con eso ajusto la que sigue."])
     # El trote de cierre no es LA sesion: se pregunta por la ultima que suma volumen.
     ult = (con_volumen(hecho) or hecho)[-1]
     cuando = str(ult.get("tipo") or "sesión").strip()
@@ -173,7 +176,7 @@ def notas_semana(notas, ini, n, margen=1):
     return out
 
 
-def analiza(aid, plan, registro, hoy, forzar_semana=None):
+def analiza(aid, plan, registro, hoy, forzar_semana=None, preguntar=False):
     semanas = {s["n"]: s for s in plan.get("semanas", [])}
     # FC maxima: la del perfil del atleta. Sin ella las frases de pulso se callan en vez de suponer.
     try:
@@ -372,6 +375,14 @@ def analiza(aid, plan, registro, hoy, forzar_semana=None):
             salida["preguntas"] = _c.preguntas_validas(preguntas(salida), salida)
     except Exception:
         pass
+    # Cuando los datos vienen de la app (no del export viejo), el analisis se lee solo: el
+    # agente que despierta recibe lectura y preguntas ya hechas y no inventa otra tarjeta.
+    if preguntar:
+        # La tarjeta no se queda muda: si el calculo no encontro comparaciones, deja escrito
+        # por que (falta pulso, falta nota) en vez de salir sin lectura.
+        salida["lectura"] = lectura(salida, fcmax)
+        if not salida.get("preguntas"):
+            salida["preguntas"] = preguntas(salida)
     return salida
 
 
@@ -721,7 +732,11 @@ def lectura(r, fcmax=None):
     """
     ses = con_volumen(r.get("hecho"))
     if not ses:
-        return lectura_notas(r)
+        # Sin sesiones no hay comparacion posible, pero la tarjeta no se queda muda: se dice
+        # de donde sale el silencio (no es "no tienes nota", es "no hay datos de la semana").
+        return lectura_notas(r) or [
+            "Esta semana no tiene sesiones registradas, asi que no hay ritmo ni pulso que comparar: "
+            "la lectura de la semana anterior no aplica aqui."]
 
     def rt(x):
         return ritmo_seg(x.get("min"), x.get("km"))
@@ -743,7 +758,8 @@ def lectura(r, fcmax=None):
     cal = [x for x in ses if x.get("tipo") == "calidad"]
 
     out = lectura_notas(r)
-
+    # Una semana sin sesiones no se juzga con los numeros de la semana pasada: la primera
+    # frase dice de donde sale el silencio y las comparaciones de abajo no aplican.
     # A) la larga contra el facil de la misma semana: mismo pulso, mas reloj
     if lar and fac and rt(lar[-1]) and rt(fac[-1]) and h(lar[-1]) and h(fac[-1]):
         L, F = lar[-1], fac[-1]
@@ -925,7 +941,7 @@ def main():
             continue
         if not plan.get("semanas"):
             continue
-        r = analiza(aid, plan, registro.get(aid, []), hoy, forzar)
+        r = analiza(aid, plan, registro.get(aid, []), hoy, forzar, preguntar=True)
         outs.append(r)
         salida.append(texto(r))
     reporte = "\n".join(salida)
