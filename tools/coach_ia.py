@@ -57,6 +57,12 @@ Tu trabajo NO es repetir lo que ya ve en la app ni copiar su nota. Es razonar co
 1) Toma lo que escribió (sueño, molestia, clima, agenda, ánimo) y di qué parte de lo que
    salió en la sesión explica eso, y qué parte no explica nada. Si dice «no me sentí
    fatigado», dilo: entonces la nota pesa para la recuperación, no para esa corrida.
+   Si la semana no tiene NI UNA sesión y él ya anotó la causa (tormenta, contingencia,
+   emergencia, viaje, enfermedad), ESA causa es la lectura: reconócela, di qué significa
+   para lo que viene y manda a retomar suave. No busques culpa, no mandes a recuperar los
+   km perdidos y nunca escribas que sus notas no sirven ni que «no se pueden tomar en
+   cuenta»: si algo no lo explican las notas, es porque no hubo sesión, no porque la nota
+   no cuente.
 2) Di qué significa para lo que viene (la siguiente calidad, la larga, la semana).
 3) Cierra con qué hacer, concreto y en una frase, como lo diría en la pista.
 
@@ -152,10 +158,14 @@ def _recorte(datos, hoy=None):
                     "fc_max": s.get("fc_max") or fc.get("max"),
                     "molestia": s.get("molestia")})
     notas = []
-    for n in (datos.get("notas") or [])[-4:]:
+    # Las notas de la semana que se analiza, no las de la semana pasada: si la de esta
+    # semana es una tormenta, no puede explicar la lectura de la anterior.
+    for n in (datos.get("notas_semana") or datos.get("notas") or [])[-4:]:
         if isinstance(n, dict) and n.get("texto"):
             notas.append({"fecha": n.get("fecha"), "tipo": n.get("tipo"), "texto": n.get("texto")})
     return {"sesiones": ses, "notas": notas, "semana": datos.get("semana"),
+            "semana_en_blanco": bool(datos.get("semana_en_blanco")) or not ses,
+            "causa_escrita": datos.get("nota_externa"),
             "plan_semana": (datos.get("plan") or {}).get("km"),
             "larga": (datos.get("plan") or {}).get("larga"),
             "fcmax": datos.get("fcmax"), "techo_z2": datos.get("techo_z2"),
